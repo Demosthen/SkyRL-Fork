@@ -439,11 +439,19 @@ class WorkerDispatch:
         self._save_memory_snapshot(model, "optim_step")
         return grad_norms[0]
 
-    def grad_stats(self, model: str, model_id: Optional[str] = None, **kwargs) -> Dict[str, Any]:
-        """Run a gradient-snapshot op (see ``PolicyWorkerBase.grad_stats``) on all workers."""
+    def grad_stats(
+        self, model: str, model_id: Optional[str] = None, need_optimizer: bool = False, **kwargs
+    ) -> Dict[str, Any]:
+        """Run a gradient-snapshot op (see ``PolicyWorkerBase.grad_stats``) on all workers.
+        Adam-weighted metrics read the optimizer state, so it is brought onto the GPU first."""
+        if need_optimizer:
+            self._ensure_on_gpu(model, need_optimizer=True, need_model=False)
         self.ensure_active_adapter(model, model_id)
         refs = self._actor_groups[model].async_run_ray_method("pass_through", "grad_stats", **kwargs)
-        return ray.get(refs)[0]
+        results = ray.get(refs)
+        if kwargs.get("op") == "dump":
+            return {"dump": {"ranks": [r.get("dump") for r in results]}}
+        return results[0]
 
     def set_lr(self, model: str, learning_rate: float, model_id: Optional[str] = None) -> None:
         """Set learning rate for model's optimizer.

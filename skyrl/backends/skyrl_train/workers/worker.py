@@ -1143,30 +1143,77 @@ class PolicyWorkerBase(Worker):
 
         return status
 
-    def grad_stats(self, op: str, slot: Optional[str] = None, slots: Optional[List[str]] = None) -> Dict[str, Any]:
+    def grad_stats(
+        self,
+        op: str,
+        slot: Optional[str] = None,
+        slots: Optional[List[str]] = None,
+        groups: bool = False,
+        metrics: Optional[List[str]] = None,
+        path: Optional[str] = None,
+        tag: Optional[str] = None,
+        frac: float = 0.01,
+        seed: int = 0,
+        drop: bool = True,
+    ) -> Dict[str, Any]:
         """Named gradient snapshots for gradient diagnostics (FSDP; collective on all ranks).
 
         - ``"save"``: copy the accumulated gradient into ``slot`` and zero ``.grad``, so the
           next ``forward_backward`` accumulates from zero. Optimizer state is untouched.
-        - ``"gram"``: return the Gram matrix of inner products between ``slots``.
+        - ``"gram"``: return the Gram matrix of inner products between ``slots``. With
+          ``groups`` and/or ``metrics`` (subset of "adam", "adam2": Adam-preconditioned inner
+          products <a, D b> and <D a, D b>, D = 1/(sqrt(v_hat)+eps)), also ``grams``: one matrix
+          per "<metric>" and "<metric>|<group>" (groups: layer:<i>, module:<proj>, lora:A|B).
+        - ``"dump"``: write a fixed random ``frac`` of every slot's local coordinates to
+          ``<path>/<tag>.rank<r>.npy`` (see ``grad_stats.dump_slots``); with ``drop``, the slots
+          are freed afterwards. ``metrics`` ("adam", "adam2") also dumps those preconditioners.
         - ``"clear"``: drop all slots and zero ``.grad``.
         """
-        from skyrl.backends.skyrl_train.utils.grad_stats import gram_matrix, snapshot_grads
+        from skyrl.backends.skyrl_train.utils.grad_stats import (
+            adam_preconditioner,
+            dump_slots,
+            gram_matrices,
+            gram_matrix,
+            param_groups,
+            snapshot_grads,
+        )
 
         if not hasattr(self, "_grad_slots"):
             self._grad_slots = {}
-        params = [p for p in self.model.parameters() if p.requires_grad]
+        named = [(n, p) for n, p in self.model.named_parameters() if p.requires_grad]
+        names = [n for n, _ in named]
+        params = [p for _, p in named]
+        weights = {
+            m: adam_preconditioner(self.optimizer, params, power={"adam": 1.0, "adam2": 2.0}[m])
+            for m in (metrics or [])
+        }
         if op == "save":
             self._grad_slots[slot] = snapshot_grads(params)
             for p in params:
                 p.grad = None
             return {}
-        if op == "gram":
-            missing = [s for s in slots if s not in self._grad_slots]
+        if op in ("gram", "dump"):
+            missing = [s for s in (slots or []) if s not in self._grad_slots]
             if missing:
                 raise KeyError(f"unknown gradient slots {missing}")
-            gram = gram_matrix([self._grad_slots[s] for s in slots])
-            return {"slots": list(slots), "gram": gram.tolist()}
+            vecs = [self._grad_slots[s] for s in (slots or [])]
+        if op == "gram":
+            if not groups and not metrics:
+                return {"slots": list(slots), "gram": gram_matrix(vecs).tolist()}
+            labels = [param_groups(n) for n in names] if groups else None
+            grams = gram_matrices(vecs, labels=labels, weights=weights)
+            return {
+                "slots": list(slots),
+                "gram": grams["raw"].tolist(),
+                "grams": {k: v.tolist() for k, v in grams.items()},
+            }
+        if op == "dump":
+            out = dump_slots(path, tag, vecs, names, frac, seed, extra=weights or None)
+            if drop:
+                for s in slots or []:
+                    self._grad_slots.pop(s, None)
+                torch.cuda.empty_cache()
+            return {"dump": out}
         if op == "clear":
             self._grad_slots = {}
             for p in params:

@@ -185,17 +185,27 @@ class OptimStepOutput(BaseModel):
 
 
 class GradStatsInput(BaseModel):
-    """Gradient snapshot op: "save" accumulated grads into `slot` (and zero them),
-    "gram" of `slots`, or "clear" all slots."""
+    """Gradient snapshot op: "save" accumulated grads into `slot` (and zero them), "gram" of
+    `slots` (optionally per parameter group and in Adam-preconditioned metrics), "dump" a
+    coordinate subsample of `slots` to disk, or "clear" all slots."""
 
-    op: Literal["save", "gram", "clear"]
+    op: Literal["save", "gram", "dump", "clear"]
     slot: str | None = None
     slots: list[str] | None = None
+    groups: bool = False
+    metrics: list[Literal["adam", "adam2"]] | None = None
+    path: str | None = None
+    tag: str | None = None
+    frac: float = 0.01
+    seed: int = 0
+    drop: bool = True
 
 
 class GradStatsOutput(BaseModel):
     slots: list[str] | None = None
     gram: list[list[float]] | None = None
+    grams: dict[str, list[list[float]]] | None = None
+    dump: dict | None = None
 
 
 class SaveWeightsForSamplerInput(BaseModel):

@@ -674,11 +674,8 @@ class OptimStepRequest(BaseModel):
     seq_id: int | None = None
 
 
-class GradStatsRequest(BaseModel):
+class GradStatsRequest(types.GradStatsInput):
     model_id: str
-    op: Literal["save", "gram", "clear"]
-    slot: str | None = None
-    slots: list[str] | None = None
 
 
 class SaveWeightsForSamplerRequest(BaseModel):
@@ -1146,7 +1143,7 @@ async def grad_stats(request: GradStatsRequest, session: AsyncSession = Depends(
         session=session,
         request_type=types.RequestType.GRAD_STATS,
         model_id=request.model_id,
-        request_data=types.GradStatsInput(op=request.op, slot=request.slot, slots=request.slots),
+        request_data=types.GradStatsInput(**request.model_dump(exclude={"model_id"})),
     )
     await session.commit()
     return FutureResponse(future_id=str(request_id), status="pending", request_id=str(request_id))

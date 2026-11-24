@@ -1070,10 +1070,14 @@ class SkyRLTrainBackend(AbstractBackend):
             raise NotImplementedError("grad_stats supports FSDP policy models only")
         if request_data.op == "save" and not request_data.slot:
             raise ValueError("grad_stats op='save' requires a slot name")
-        if request_data.op == "gram" and not request_data.slots:
-            raise ValueError("grad_stats op='gram' requires slot names")
+        if request_data.op in ("gram", "dump") and not request_data.slots and not (
+            request_data.op == "dump" and request_data.metrics
+        ):
+            raise ValueError(f"grad_stats op={request_data.op!r} requires slot names")
+        if request_data.op == "dump" and not (request_data.path and request_data.tag):
+            raise ValueError("grad_stats op='dump' requires path and tag")
         out = self._dispatch.grad_stats(
-            role, model_id=model_id, op=request_data.op, slot=request_data.slot, slots=request_data.slots
+            role, model_id=model_id, need_optimizer=bool(request_data.metrics), **request_data.model_dump()
         )
         return types.GradStatsOutput(**out)
 
