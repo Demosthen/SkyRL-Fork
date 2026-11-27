@@ -125,3 +125,21 @@ def test_grouped_weighted_gram_dtensor():
     for _, adam, layer1 in res:
         torch.testing.assert_close(torch.from_numpy(adam), (F * _flat(w)) @ F.T)
         torch.testing.assert_close(torch.from_numpy(layer1), L1 @ L1.T)
+
+
+def test_worker_param_snapshot_and_delta():
+    from types import SimpleNamespace
+
+    from skyrl.backends.skyrl_train.workers.worker import PolicyWorkerBase
+
+    model = torch.nn.Linear(3, 2)
+    w = SimpleNamespace(model=model, optimizer=None)
+    PolicyWorkerBase.grad_stats(w, op="save_params", slot="t0")
+    with torch.no_grad():
+        model.weight.add_(0.5)
+    PolicyWorkerBase.grad_stats(w, op="param_delta", slot="d", slots=["t0"])
+    d = w._grad_slots["d"]
+    torch.testing.assert_close(d[0], torch.full((2, 3), 0.5))
+    torch.testing.assert_close(d[1], torch.zeros(2))
+    g = PolicyWorkerBase.grad_stats(w, op="gram", slots=["d"])["gram"]
+    assert abs(g[0][0] - 6 * 0.25) < 1e-9

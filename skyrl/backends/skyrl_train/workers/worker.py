@@ -1167,6 +1167,9 @@ class PolicyWorkerBase(Worker):
         - ``"dump"``: write a fixed random ``frac`` of every slot's local coordinates to
           ``<path>/<tag>.rank<r>.npy`` (see ``grad_stats.dump_slots``); with ``drop``, the slots
           are freed afterwards. ``metrics`` ("adam", "adam2") also dumps those preconditioners.
+        - ``"save_params"``: snapshot the parameter values into ``slot`` (grads untouched).
+        - ``"param_delta"``: ``slot`` <- current parameters minus snapshot ``slots[0]``
+          (the parameter displacement of e.g. an optimizer step, as a slot).
         - ``"clear"``: drop all slots and zero ``.grad``.
         """
         from skyrl.backends.skyrl_train.utils.grad_stats import (
@@ -1191,6 +1194,13 @@ class PolicyWorkerBase(Worker):
             self._grad_slots[slot] = snapshot_grads(params)
             for p in params:
                 p.grad = None
+            return {}
+        if op == "save_params":  # snapshot the current parameter values (grads untouched)
+            self._grad_slots[slot] = [p.detach().clone() for p in params]
+            return {}
+        if op == "param_delta":  # slot <- current params - snapshot slots[0] (e.g. an optimizer step)
+            ref = self._grad_slots[slots[0]]
+            self._grad_slots[slot] = [p.detach() - r for p, r in zip(params, ref)]
             return {}
         if op in ("gram", "dump"):
             missing = [s for s in (slots or []) if s not in self._grad_slots]

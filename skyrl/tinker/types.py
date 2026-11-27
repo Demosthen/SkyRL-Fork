@@ -189,7 +189,7 @@ class GradStatsInput(BaseModel):
     `slots` (optionally per parameter group and in Adam-preconditioned metrics), "dump" a
     coordinate subsample of `slots` to disk, or "clear" all slots."""
 
-    op: Literal["save", "gram", "dump", "clear"]
+    op: Literal["save", "gram", "dump", "clear", "save_params", "param_delta"]
     slot: str | None = None
     slots: list[str] | None = None
     groups: bool = False

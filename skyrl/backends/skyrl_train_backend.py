@@ -1068,8 +1068,10 @@ class SkyRLTrainBackend(AbstractBackend):
         role = self._get_role(model_id)
         if role != "policy" or self._cfg.trainer.strategy != "fsdp":
             raise NotImplementedError("grad_stats supports FSDP policy models only")
-        if request_data.op == "save" and not request_data.slot:
-            raise ValueError("grad_stats op='save' requires a slot name")
+        if request_data.op in ("save", "save_params", "param_delta") and not request_data.slot:
+            raise ValueError(f"grad_stats op={request_data.op!r} requires a slot name")
+        if request_data.op == "param_delta" and not request_data.slots:
+            raise ValueError("grad_stats op='param_delta' requires slots=[snapshot slot]")
         if request_data.op in ("gram", "dump") and not request_data.slots and not (
             request_data.op == "dump" and request_data.metrics
         ):
