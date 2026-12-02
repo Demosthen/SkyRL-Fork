@@ -143,3 +143,36 @@ def test_worker_param_snapshot_and_delta():
     torch.testing.assert_close(d[1], torch.zeros(2))
     g = PolicyWorkerBase.grad_stats(w, op="gram", slots=["d"])["gram"]
     assert abs(g[0][0] - 6 * 0.25) < 1e-9
+
+
+def test_worker_param_axpy_moves_toward_snapshot():
+    from types import SimpleNamespace
+
+    from skyrl.backends.skyrl_train.workers.worker import PolicyWorkerBase
+
+    model = torch.nn.Linear(3, 2)
+    w = SimpleNamespace(model=model, optimizer=None)
+    target = [p.detach().clone() + 1.0 for p in model.parameters()]
+    PolicyWorkerBase.grad_stats(w, op="save_params", slot="here")
+    with torch.no_grad():  # pretend we loaded the target state
+        for p, t in zip(model.parameters(), target):
+            p.copy_(t)
+    PolicyWorkerBase.grad_stats(w, op="param_delta", slot="to_target", slots=["here"])
+    with torch.no_grad():  # back to the start
+        for p, h in zip(model.parameters(), w._grad_slots["here"]):
+            p.copy_(h)
+    PolicyWorkerBase.grad_stats(w, op="param_axpy", slots=["to_target"], scale=0.25)
+    for p, h, t in zip(model.parameters(), w._grad_slots["here"], target):
+        torch.testing.assert_close(p.detach(), h + 0.25 * (t - h))
+
+
+def test_worker_drop_keeps_other_slots():
+    from types import SimpleNamespace
+
+    from skyrl.backends.skyrl_train.workers.worker import PolicyWorkerBase
+
+    w = SimpleNamespace(model=torch.nn.Linear(3, 2), optimizer=None)
+    for s in ("a", "b", "c"):
+        PolicyWorkerBase.grad_stats(w, op="save_params", slot=s)
+    PolicyWorkerBase.grad_stats(w, op="drop", slots=["a", "c"])
+    assert sorted(w._grad_slots) == ["b"]

@@ -1155,6 +1155,7 @@ class PolicyWorkerBase(Worker):
         frac: float = 0.01,
         seed: int = 0,
         drop: bool = True,
+        scale: float = 1.0,
     ) -> Dict[str, Any]:
         """Named gradient snapshots for gradient diagnostics (FSDP; collective on all ranks).
 
@@ -1170,6 +1171,10 @@ class PolicyWorkerBase(Worker):
         - ``"save_params"``: snapshot the parameter values into ``slot`` (grads untouched).
         - ``"param_delta"``: ``slot`` <- current parameters minus snapshot ``slots[0]``
           (the parameter displacement of e.g. an optimizer step, as a slot).
+        - ``"param_axpy"``: parameters += ``scale`` * slot ``slots[0]`` in place (an exact
+          parameter-space step along a stored displacement, e.g. toward an archived state).
+          Optimizer state is untouched; sync weights to the sampler afterwards.
+        - ``"drop"``: free the listed ``slots`` (others are kept).
         - ``"clear"``: drop all slots and zero ``.grad``.
         """
         from skyrl.backends.skyrl_train.utils.grad_stats import (
@@ -1201,6 +1206,17 @@ class PolicyWorkerBase(Worker):
         if op == "param_delta":  # slot <- current params - snapshot slots[0] (e.g. an optimizer step)
             ref = self._grad_slots[slots[0]]
             self._grad_slots[slot] = [p.detach() - r for p, r in zip(params, ref)]
+            return {}
+        if op == "param_axpy":  # params += scale * slots[0] (exact step along a stored vector)
+            vec = self._grad_slots[slots[0]]
+            with torch.no_grad():
+                for p, v in zip(params, vec):
+                    p.add_(v.to(p.dtype), alpha=scale)
+            return {}
+        if op == "drop":  # free some slots, keep the rest
+            for s_ in slots or []:
+                self._grad_slots.pop(s_, None)
+            torch.cuda.empty_cache()
             return {}
         if op in ("gram", "dump"):
             missing = [s for s in (slots or []) if s not in self._grad_slots]
