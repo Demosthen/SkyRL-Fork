@@ -446,7 +446,7 @@ class WorkerDispatch:
         Adam-weighted metrics read the optimizer state, so it is brought onto the GPU first."""
         if need_optimizer:
             self._ensure_on_gpu(model, need_optimizer=True, need_model=False)
-        if kwargs.get("op") in ("save_params", "param_delta", "param_axpy"):
+        if kwargs.get("op") in ("save_params", "param_delta", "param_axpy", "save_state_mem", "load_state_mem", "set_grad"):
             self._ensure_on_gpu(model, need_optimizer=False, need_model=True)
         self.ensure_active_adapter(model, model_id)
         refs = self._actor_groups[model].async_run_ray_method("pass_through", "grad_stats", **kwargs)

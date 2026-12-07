@@ -176,3 +176,34 @@ def test_worker_drop_keeps_other_slots():
         PolicyWorkerBase.grad_stats(w, op="save_params", slot=s)
     PolicyWorkerBase.grad_stats(w, op="drop", slots=["a", "c"])
     assert sorted(w._grad_slots) == ["b"]
+
+
+def test_worker_state_mem_roundtrip_and_set_grad():
+    from types import SimpleNamespace
+
+    from skyrl.backends.skyrl_train.workers.worker import PolicyWorkerBase
+
+    torch.manual_seed(0)
+    model = torch.nn.Linear(3, 2)
+    opt = torch.optim.Adam(model.parameters(), lr=0.1)
+    w = SimpleNamespace(model=model, optimizer=opt)
+    model(torch.randn(4, 3)).sum().backward()
+    opt.step()
+    PolicyWorkerBase.grad_stats(w, op="save_state_mem", slot="s")
+    p0 = [p.detach().clone() for p in model.parameters()]
+    m0 = [opt.state[p]["exp_avg"].clone() for p in model.parameters()]
+    # store two gradients as slots, step on 2*a - b, then restore
+    for k, x in (("a", torch.randn(4, 3)), ("b", torch.randn(4, 3))):
+        model(x).pow(2).sum().backward()
+        PolicyWorkerBase.grad_stats(w, op="save", slot=k)
+    ga, gb = w._grad_slots["a"], w._grad_slots["b"]
+    PolicyWorkerBase.grad_stats(w, op="set_grad", slots=["a", "b"], coeffs=[2.0, -1.0])
+    for p, a, b in zip(model.parameters(), ga, gb):
+        torch.testing.assert_close(p.grad, 2 * a - b)
+    opt.step()
+    assert any(not torch.equal(p, q) for p, q in zip(model.parameters(), p0))
+    PolicyWorkerBase.grad_stats(w, op="load_state_mem", slot="s")
+    for p, q, m in zip(model.parameters(), p0, m0):
+        torch.testing.assert_close(p.detach(), q)
+        torch.testing.assert_close(opt.state[p]["exp_avg"], m)
+        assert int(opt.state[p]["step"]) == 1

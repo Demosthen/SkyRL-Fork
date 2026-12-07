@@ -1156,6 +1156,7 @@ class PolicyWorkerBase(Worker):
         seed: int = 0,
         drop: bool = True,
         scale: float = 1.0,
+        coeffs: Optional[List[float]] = None,
     ) -> Dict[str, Any]:
         """Named gradient snapshots for gradient diagnostics (FSDP; collective on all ranks).
 
@@ -1175,6 +1176,11 @@ class PolicyWorkerBase(Worker):
           parameter-space step along a stored displacement, e.g. toward an archived state).
           Optimizer state is untouched; sync weights to the sampler afterwards.
         - ``"drop"``: free the listed ``slots`` (others are kept).
+        - ``"save_state_mem"`` / ``"load_state_mem"``: in-memory snapshot / restore of the trainable
+          parameters and their optimizer state into / from ``slot`` (exact clone of one optimizer step's
+          starting point, much faster than a checkpoint round trip).
+        - ``"set_grad"``: ``.grad`` <- sum_k ``coeffs[k]`` * slot ``slots[k]`` (an optimizer step on a
+          linear combination of stored gradients).
         - ``"clear"``: drop all slots and zero ``.grad``.
         """
         from skyrl.backends.skyrl_train.utils.grad_stats import (
@@ -1212,6 +1218,38 @@ class PolicyWorkerBase(Worker):
             with torch.no_grad():
                 for p, v in zip(params, vec):
                     p.add_(v.to(p.dtype), alpha=scale)
+            return {}
+        if op == "save_state_mem":
+            if not hasattr(self, "_mem_states"):
+                self._mem_states = {}
+            st = self.optimizer.state if self.optimizer is not None else {}
+            self._mem_states[slot] = (
+                [p.detach().clone() for p in params],
+                [{k: (v.detach().clone() if torch.is_tensor(v) else v) for k, v in st.get(p, {}).items()} for p in params],
+            )
+            return {}
+        if op == "load_state_mem":
+            ps, os_ = self._mem_states[slot]
+            with torch.no_grad():
+                for p, v in zip(params, ps):
+                    p.copy_(v)
+            if self.optimizer is not None:
+                for p, saved in zip(params, os_):
+                    self.optimizer.state[p] = {k: (v.clone() if torch.is_tensor(v) else v) for k, v in saved.items()}
+                    if not saved:
+                        self.optimizer.state.pop(p, None)
+            for p in params:
+                p.grad = None
+            return {}
+        if op == "set_grad":
+            vecs = [self._grad_slots[s_] for s_ in slots]
+            with torch.no_grad():
+                for i, p in enumerate(params):
+                    g = None
+                    for c, v in zip(coeffs, vecs):
+                        term = v[i].to(p.dtype) * float(c)
+                        g = term if g is None else g + term
+                    p.grad = g
             return {}
         if op == "drop":  # free some slots, keep the rest
             for s_ in slots or []:
