@@ -3,11 +3,21 @@
 from datetime import datetime, timezone
 from enum import Enum
 
-from sqlalchemy import DateTime, Text, UniqueConstraint, event
+from sqlalchemy import DateTime, Index, Text, UniqueConstraint, event
 from sqlalchemy.engine import url as sqlalchemy_url
 from sqlmodel import JSON, Field, SQLModel
 
 from skyrl.tinker import types
+
+
+FUTURES_PENDING_INDEX = "ix_futures_status_model_id_request_id"
+
+
+def ensure_futures_index(connection) -> None:
+    """Create the pending-request index on an existing futures table (idempotent)."""
+    connection.exec_driver_sql(
+        f"CREATE INDEX IF NOT EXISTS {FUTURES_PENDING_INDEX} ON futures (status, model_id, request_id)"
+    )
 
 
 def enable_sqlite_wal(engine) -> None:
@@ -95,7 +105,16 @@ class FutureDB(SQLModel, table=True):
     # same pair. The constraint is what makes the dedup in `create_future` safe under
     # concurrent retries. SQL treats NULLs as distinct, so requests that carry no
     # seq_id are unconstrained and still get a fresh future each time.
-    __table_args__ = (UniqueConstraint("model_id", "seq_id", name="uq_futures_model_id_seq_id"),)
+    # The composite index keeps the engine's pending-request queries (status=PENDING [AND model_id IN ...]
+    # ORDER BY request_id) on the few pending rows. With only the single-column indexes and no
+    # sqlite_stat1, SQLite picks whichever of ix_futures_status / ix_futures_model_id comes first in
+    # the schema; with model_id it walks every future of the model (never pruned, with payloads), so
+    # each engine iteration slowed linearly with the run's length. Existing DBs get it in
+    # `ensure_futures_index` (create_all does not add indexes to existing tables).
+    __table_args__ = (
+        UniqueConstraint("model_id", "seq_id", name="uq_futures_model_id_seq_id"),
+        Index(FUTURES_PENDING_INDEX, "status", "model_id", "request_id"),
+    )
 
     request_id: int | None = Field(default=None, primary_key=True, sa_column_kwargs={"autoincrement": True})
     request_type: types.RequestType

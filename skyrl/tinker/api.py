@@ -39,6 +39,7 @@ from skyrl.tinker.db_models import (
     SamplingSessionDB,
     SessionDB,
     enable_sqlite_wal,
+    ensure_futures_index,
     get_async_database_url,
 )
 from skyrl.tinker.extra import (
@@ -228,6 +229,7 @@ async def lifespan(app: FastAPI):
 
     async with app.state.db_engine.begin() as conn:
         await conn.run_sync(SQLModel.metadata.create_all)
+        await conn.run_sync(ensure_futures_index)
 
     app.state.future_waiters = {}
     app.state.future_poller = asyncio.create_task(poll_futures(app.state.db_engine, app.state.future_waiters))
