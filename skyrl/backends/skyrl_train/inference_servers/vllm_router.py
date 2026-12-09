@@ -62,7 +62,9 @@ class VLLMRouter:
         router.shutdown()
     """
 
-    _DEFAULT_PROMETHEUS_PORT = 29000
+    # SKYRL_ROUTER_PROMETHEUS_PORT: distinct per server when several share a node (the reservation is
+    # released before the router rebinds, so two routers starting together can pick the same port)
+    _DEFAULT_PROMETHEUS_PORT = int(os.environ.get("SKYRL_ROUTER_PROMETHEUS_PORT", "29000"))
 
     def __init__(self, router_args: RouterArgs, log_path: Optional[str] = None):
         """
@@ -107,7 +109,7 @@ class VLLMRouter:
         """
         if self._log_path is not None:
             timestamp = datetime.now().strftime("%y%m%d_%H%M%S")
-            self._log_file = str(Path(self._log_path) / f"router-{timestamp}.log")
+            self._log_file = str(Path(self._log_path) / f"router-{timestamp}_{os.getpid()}.log")
 
         # Release port reservations right before the router rebinds.
         self._release_port_reservations()
