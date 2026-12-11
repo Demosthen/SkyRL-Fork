@@ -1083,6 +1083,10 @@ class SkyRLTrainBackend(AbstractBackend):
             raise ValueError(f"grad_stats op={request_data.op!r} requires slot names")
         if request_data.op == "dump" and not (request_data.path and request_data.tag):
             raise ValueError("grad_stats op='dump' requires path and tag")
+        # Like forward_backward: the engines must be asleep before the policy is backloaded. Ops
+        # issued right after sampling (e.g. an in-memory state snapshot) otherwise put the
+        # trainer back on GPUs vLLM still occupies (OOM in backload_to_gpu).
+        self._sleep_inference_engines()
         out = self._dispatch.grad_stats(
             role, model_id=model_id, need_optimizer=bool(request_data.metrics) or request_data.op in ("save_state_mem", "load_state_mem"),
             **request_data.model_dump()
